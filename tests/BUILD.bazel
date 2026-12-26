@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: MIT
+
+# Sockets on a real server, over the network. Only these tests need `axum`: the
+# library is built on its core.
+
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "network",
+    const_eval = True,
+    root = "network.rt",
+    srcs = ["network.rt"],
+    unproved_tests = ["tests"],
+    deps = [
+        "//:websocket",
+        "@rattle//library/std",
+        "@rattle_axum//:axum",
+        "@rattle_http//:http",
+        "@rattle_json//:json",
+    ],
+)
+
+rattle_test(
+    name = "network_test",
+    size = "small",
+    const_eval = True,
+    crate = ":network",
+    proved = False,
+)
