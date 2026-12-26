@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT
+
+//! WebSockets for `axum`, with messages of your own types.
+//!
+//! ```rust
+//! fn live(SignedIn(me): Player, upgrade: WebSocketUpgrade<ToServer, ToBrowser>) -> Result<Answered, HttpError> {
+//!     let mut socket = upgrade.accept()?;
+//!     while let Some(message) = socket.receive() {
+//!         if socket.send_json(&reply_to(&me, &message)).is_err() {
+//!             break;
+//!         }
+//!     }
+//!     Ok(Answered)
+//! }
+//! ```
+//!
+//! The two types are the messages it takes and sends. They are part of the
+//! route's documentation and of its typed client.
+//!
+//! Each socket runs on its connection's thread, and closes when it is
+//! dropped. To send from other threads, such as a game loop, clone a
+//! [`WebSocketSender`] from [`WebSocket::sender`].
+//!
+//! For live updates that repeat most of the last one, call
+//! [`WebSocketUpgrade::compress`] first. It can cut the traffic to a few
+//! percent.
+//!
+//! The whole library is proved not to panic.
+
+#![dialect(Rust)]
+#![never_panics]
+
+pub mod frame;
+mod socket;
+
+pub use socket::{
+    close_code, CloseFrame, Message, RateLimit, WebSocket, WebSocketSender, WebSocketUpgrade, DEFAULT_FRAMES_PER_SECOND,
+    DEFAULT_FRAME_BURST, DEFAULT_MAX_MESSAGE_BYTES,
+};

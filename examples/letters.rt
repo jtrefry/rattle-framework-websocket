@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT
+
+//! A server that counts the letters of whatever it is sent.
+
+#![dialect(Rust)]
+#![never_panics]
+
+use std::process::ExitCode;
+
+use axum::json::{FromJson, Schema, ToJson};
+use axum::{routes, Answered, HttpError, ServeConfig};
+use websocket::WebSocketUpgrade;
+
+/// What the browser sends.
+#[derive(FromJson, Schema)]
+struct Say {
+    text: String,
+}
+
+/// What the server answers.
+#[derive(ToJson, Schema)]
+struct Heard {
+    letters: usize,
+}
+
+fn live(upgrade: WebSocketUpgrade<Say, Heard>) -> Result<Answered, HttpError> {
+    // Until `accept`, the handler can still refuse with a normal answer.
+    let mut socket = upgrade.accept()?;
+    while let Some(said) = socket.receive() {
+        let letters = said.text.chars().filter(|letter| letter.is_alphabetic()).count();
+        if socket.send_json(&Heard { letters }).is_err() {
+            break;
+        }
+    }
+    Ok(Answered)
+}
+
+struct App;
+
+routes! { App { GET "/live" public => live } }
+
+fn main() -> ExitCode {
+    axum::exit(axum::run(App, ([127, 0, 0, 1], 8080).into(), ServeConfig::new()))
+}

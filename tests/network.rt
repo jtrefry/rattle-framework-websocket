@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: MIT
+
+//! An app with sockets, and what a browser and a stranger get from it.
+
+#![dialect(Rust)]
+#![never_panics]
+
+use axum::{routes, spawn, Answered, HttpError};
+use websocket::{Message, WebSocketUpgrade};
+
+/// Counts the letters that it hears.
+#[derive(json::FromJson, json::Schema)]
+pub struct Say {
+    pub text: String,
+}
+
+#[derive(json::ToJson, json::Schema)]
+pub struct Heard {
+    pub letters: usize,
+}
+
+pub struct App;
+
+/// Repeats what it hears, and says one thing by itself from another thread.
+fn echo(upgrade: WebSocketUpgrade) -> Result<Answered, HttpError> {
+    let mut socket = upgrade.accept()?;
+    let pusher = socket.sender();
+    spawn(move || {
+        let _ = pusher.send(Message::Text("pushed".to_string()));
+    });
+    while let Some(Ok(message)) = socket.recv() {
+        if let Message::Text(text) = message {
+            let _ = socket.send(Message::Text(format!("echo {text}")));
+        }
+    }
+    Ok(Answered)
+}
+
+fn letters(upgrade: WebSocketUpgrade<Say, Heard>) -> Result<Answered, HttpError> {
+    let mut socket = upgrade.accept()?;
+    while let Some(said) = socket.receive() {
+        if socket.send_json(&Heard { letters: said.text.len() }).is_err() {
+            break;
+        }
+    }
+    Ok(Answered)
+}
+
+/// Refuses everybody.
+fn full(_upgrade: WebSocketUpgrade) -> Result<Answered, HttpError> {
+    Err(HttpError::unavailable("full"))
+}
+
+routes! { App {
+    GET "/live" public => echo,
+    GET "/letters" public => letters,
+    GET "/full" public => full,
+} }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use axum::{api, call, openapi, serve_until, ServeConfig, Stopping};
+    use http::{Buffered, HeaderMap, Method, Request, Uri, Version, Wire};
+    use websocket::frame::{read_frame, write_frame, Frame, OpCode};
+
+    /// A server on a free port, which stops when this is dropped.
+    struct Server {
+        port: u16,
+        stopping: Stopping,
+    }
+
+    impl Drop for Server {
+        fn drop(&mut self) {
+            self.stopping.stop();
+        }
+    }
+
+    fn start(config: ServeConfig) -> (Server, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stopping = Stopping::new();
+        let heard = stopping.clone();
+        let serving = thread::spawn(move || serve_until(listener, App, heard, config).unwrap());
+        (Server { port, stopping }, serving)
+    }
+
+    fn connect(server: &Server) -> TcpStream {
+        let stream = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream
+    }
+
+    fn client_frame(opcode: OpCode, payload: &[u8]) -> Vec<u8> {
+        let mut out = Wire::memory("");
+        write_frame(&mut out, &Frame::new(opcode, payload.to_vec()), Some([1, 2, 3, 4])).unwrap();
+        out.written()
+    }
+
+    /// The handshake of a browser.
+    fn hello(path: &str) -> Vec<u8> {
+        format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").into_bytes()
+    }
+
+    /// Open a socket, with its first message sent before the server answers.
+    fn open(server: &Server, path: &str, first: &[u8]) -> (TcpStream, Buffered) {
+        let mut client = connect(server);
+        let mut sent = hello(path);
+        sent.extend_from_slice(&client_frame(OpCode::Text, first));
+        client.write_all(&sent).unwrap();
+        let mut reader = Buffered::new(Wire::new(client.try_clone().unwrap()));
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            let mut byte = [0u8];
+            reader.read_exact(&mut byte).unwrap();
+            head.push(byte[0]);
+        }
+        assert!(head.starts_with(b"HTTP/1.1 101 Switching Protocols\r\n"));
+        (client, reader)
+    }
+
+    #[test]
+    fn websockets_echo_push_and_close() {
+        let (server, _serving) = start(ServeConfig::new());
+        let (mut client, mut reader) = open(&server, "/live", b"hi");
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            texts.push(String::from_utf8(read_frame(&mut reader, 1024, false, false).unwrap().payload).unwrap());
+        }
+        texts.sort();
+        assert_eq!(texts, vec!["echo hi".to_string(), "pushed".to_string()]);
+        client.write_all(&client_frame(OpCode::Close, &[0x03, 0xE8])).unwrap();
+        let close = read_frame(&mut reader, 1024, false, false).unwrap();
+        assert_eq!((close.opcode, close.payload), (OpCode::Close, vec![0x03, 0xE8]));
+        assert!(reader.fill().unwrap().is_empty());
+    }
+
+    #[test]
+    fn quiet_websockets_end_at_the_idle_limit() {
+        let mut config = ServeConfig::new();
+        config.websocket_idle = Duration::from_millis(200);
+        let (server, _serving) = start(config);
+        let started = Instant::now();
+        let (_client, mut reader) = open(&server, "/live", b"hi");
+        while read_frame(&mut reader, 1024, false, false).is_ok() {}
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn types_go_both_ways_and_the_rest_is_refused() {
+        let (server, _serving) = start(ServeConfig::new());
+        let (mut client, mut reader) = open(&server, "/letters", br#"{"text":"hello"}"#);
+        assert_eq!(read_frame(&mut reader, 1024, false, false).unwrap().payload, br#"{"letters":5}"#);
+        client.write_all(&client_frame(OpCode::Text, br#"{"text":5}"#)).unwrap();
+        let close = read_frame(&mut reader, 1024, false, false).unwrap();
+        assert_eq!((close.opcode, close.payload.get(..2)), (OpCode::Close, Some(&[0x03, 0xEF][..])));
+    }
+
+    #[test]
+    fn a_handler_may_refuse_with_a_normal_answer() {
+        let (server, _serving) = start(ServeConfig::new());
+        let mut client = connect(&server);
+        client.write_all(&hello("/full")).unwrap();
+        let mut got = [0u8; 12];
+        client.read_exact(&mut got).unwrap();
+        assert_eq!(&got, b"HTTP/1.1 503");
+    }
+
+    #[test]
+    fn plain_requests_to_a_socket_get_426() {
+        let uri = Uri::parse("/live").unwrap();
+        let request = Request::new(Method::Get, uri, Version::Http11, HeaderMap::new(), Vec::new());
+        assert_eq!(call(&App, &request).status().as_u16(), 426);
+    }
+
+    #[test]
+    fn a_route_says_which_messages_it_takes_and_sends() {
+        let api = api::<App>();
+        let route = api.operations().iter().find(|operation| operation.path == "/letters").unwrap();
+        assert!(route.websocket && route.messages.is_some());
+        let document = json::to_string(&openapi(&api, "Test", "1")).unwrap();
+        // OpenAPI has no place for a socket's messages in its route, so it lists their types.
+        for part in [r#""Say":{"type":"object""#, r#""Heard":{"type":"object""#] {
+            assert!(document.contains(part), "{part} is not in {document}");
+        }
+    }
+}
