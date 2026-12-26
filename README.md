@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="docs/brand/banner.jpg" width="100%" alt="rattle-websocket: Live messages, both ways. Typed, capped, and compressed. The picture is of Tidecaller, a sea green rattlesnake on a tropical beach.">
+  <img src="docs/brand/banner.jpg" width="100%" alt="rattle-websocket: Live messages, both ways. Checked, limited, compressed. The picture is of Tidecaller, a sea green rattlesnake on a tropical beach.">
 </p>
 
 <h1 align="center">rattle-websocket</h1>
 
 <p align="center">
-  <b>WebSockets for <a href="https://github.com/anthropics/rattle">Rattle</a>, with messages of your own types.</b>
+  <b>WebSockets for <a href="https://github.com/anthropics/rattle">Rattle</a>. Every message is checked against your own types.</b>
 </p>
 
 <p align="center">
