@@ -65,7 +65,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use axum::{api, call, openapi, serve_until, ServeConfig, Stopping};
+    use axum::{api, call, serve_until, ServeConfig, Stopping};
     use http::{Buffered, HeaderMap, Method, Request, Uri, Version, Wire};
     use websocket::frame::{read_frame, write_frame, Frame, OpCode};
 
@@ -183,10 +183,9 @@ mod tests {
         let api = api::<App>();
         let route = api.operations().iter().find(|operation| operation.path == "/letters").unwrap();
         assert!(route.websocket && route.messages.is_some());
-        let document = json::to_string(&openapi(&api, "Test", "1")).unwrap();
-        // OpenAPI has no place for a socket's messages in its route, so it lists their types.
+        let types = json::to_string(&json::Value::Object(api.types().to_map())).unwrap();
         for part in [r#""Say":{"type":"object""#, r#""Heard":{"type":"object""#] {
-            assert!(document.contains(part), "{part} is not in {document}");
+            assert!(types.contains(part), "{part} is not in {types}");
         }
     }
 }
