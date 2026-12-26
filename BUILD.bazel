@@ -12,11 +12,11 @@ rattle_library(
     ],
     deps = [
         "@rattle//library/std",
-        "@rattle_axum//core:axum_core",
-        "@rattle_base//:base",
-        "@rattle_gzip//:gzip",
-        "@rattle_http//:http",
-        "@rattle_json//:json",
+        "@rattle_framework_axum//core:axum_core",
+        "@rattle_framework_base//:base",
+        "@rattle_framework_gzip//:gzip",
+        "@rattle_framework_http//:http",
+        "@rattle_framework_json//:json",
     ],
 )
 
@@ -38,7 +38,7 @@ rattle_binary(
     deps = [
         ":websocket",
         "@rattle//library/std",
-        "@rattle_axum//:axum",
-        "@rattle_json//:json",
+        "@rattle_framework_axum//:axum",
+        "@rattle_framework_json//:json",
     ],
 )
