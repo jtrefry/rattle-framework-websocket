@@ -978,6 +978,12 @@ mod tests {
         assert!(!bucket.take());
         std::thread::sleep(std::time::Duration::from_millis(5));
         assert!(bucket.take());
+        // Time counts once. Otherwise the limit would grow for as long as the socket is open.
+        let mut slow = Bucket::new(RateLimit { per_second: 1, burst: 3 });
+        let begun = slow.checked;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(slow.take());
+        assert!(slow.checked.since(begun) >= std::time::Duration::from_millis(5));
     }
 
     #[test]
@@ -1086,9 +1092,35 @@ mod tests {
             near.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
             let wire = Wire::new(listener.accept().unwrap().0);
             let (writer, closer) = (wire.writer().unwrap(), wire.writer().unwrap());
-            shut(WebSocket::new(Buffered::new(wire), writer, closer, 1024, false));
+            let ws = WebSocket::new(Buffered::new(wire), writer, closer, 1024, false);
+            // Other threads may still hold a sender.
+            let sender = ws.sender();
+            shut(ws);
             let mut rest = Vec::new();
             assert!(near.read_to_end(&mut rest).is_ok(), "it stayed open");
+            drop(sender);
+        }
+    }
+
+    #[test]
+    fn when_the_other_side_ends_so_does_the_connection() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // With a close frame, and without one.
+        for last in [client(&[Frame::new(OpCode::Close, close_payload(1000, ""))]), Vec::new()] {
+            let mut near = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            near.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+            near.write_all(&last).unwrap();
+            if last.is_empty() {
+                near.shutdown(std::net::Shutdown::Write).unwrap();
+            }
+            let wire = Wire::new(listener.accept().unwrap().0);
+            let (writer, closer) = (wire.writer().unwrap(), wire.writer().unwrap());
+            let mut ws: WebSocket = WebSocket::new(Buffered::new(wire), writer, closer, 1024, false);
+            assert_eq!(ws.recv().is_some(), !last.is_empty());
+            let mut rest = Vec::new();
+            assert!(near.read_to_end(&mut rest).is_ok(), "it stayed open");
+            assert!(ws.recv().is_none());
         }
     }
 }
