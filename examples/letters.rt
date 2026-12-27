@@ -11,14 +11,14 @@ use axum::json::{FromJson, Schema, ToJson};
 use axum::{routes, Answered, HttpError, ServeConfig};
 use websocket::WebSocketUpgrade;
 
-/// What the browser sends.
 #[derive(FromJson, Schema)]
+/// What the browser sends.
 struct Say {
     text: String,
 }
 
-/// What the server answers.
 #[derive(ToJson, Schema)]
+/// What the server answers.
 struct Heard {
     letters: usize,
 }

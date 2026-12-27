@@ -765,6 +765,15 @@ mod tests {
         assert!(head.contains("permessage-deflate"));
     }
 
+    #[test]
+    fn an_offer_may_be_in_a_header_of_its_own() {
+        let mut headers = HeaderMap::new();
+        headers.append("Sec-WebSocket-Extensions", "x-webkit-deflate-frame").unwrap();
+        assert!(!offers_compression(&headers));
+        headers.append("Sec-WebSocket-Extensions", "permessage-deflate").unwrap();
+        assert!(offers_compression(&headers));
+    }
+
     /// `text` as a browser compresses it.
     fn packed(text: &[u8]) -> Vec<u8> {
         let mut packed = Deflater::new(Compression::fast()).message(text);
@@ -867,6 +876,23 @@ mod tests {
     }
 
     #[test]
+    fn a_message_may_come_in_many_parts() {
+        let part = |fin, opcode, payload: &[u8]| Frame { fin, compressed: false, opcode, payload: payload.to_vec() };
+        let frames = [
+            part(false, OpCode::Text, b"one "),
+            part(false, OpCode::Continuation, b"two "),
+            part(false, OpCode::Continuation, b"three "),
+            part(true, OpCode::Continuation, b"four"),
+        ];
+        // The limit is for all parts together, and exact.
+        let (mut ws, _out) = socket(client(&frames), 18);
+        assert_eq!(ws.recv().unwrap().unwrap(), Message::Text("one two three four".to_string()));
+        assert!(ws.recv().is_none());
+        let (mut ws, _out) = socket(client(&frames), 17);
+        assert!(matches!(ws.recv().unwrap(), Err(Error::BodyTooLarge)));
+    }
+
+    #[test]
     fn answers_a_close_and_then_ends() {
         let input = client(&[Frame::new(OpCode::Close, close_payload(1000, "bye"))]);
         let (mut ws, out) = socket(input, 1024);
@@ -952,13 +978,149 @@ mod tests {
         assert!(!bucket.take());
         std::thread::sleep(std::time::Duration::from_millis(5));
         assert!(bucket.take());
+        // Time counts once. Otherwise the limit would grow for as long as the socket is open.
+        let mut slow = Bucket::new(RateLimit { per_second: 1, burst: 3 });
+        let begun = slow.checked;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(slow.take());
+        assert!(slow.checked.since(begun) >= std::time::Duration::from_millis(5));
     }
 
     #[test]
     fn close_reasons_fit_a_control_frame() {
         let long = "é".repeat(100);
         let payload = close_payload(1000, &long);
-        assert!(payload.len() <= 125);
+        assert_eq!(payload.len(), 124);
         assert!(String::from_utf8(payload[2..].to_vec()).is_ok());
+        assert_eq!(close_payload(1000, &"a".repeat(200)).len(), 125);
+    }
+
+    /// A socket that a route opened after `set`, and what it writes back.
+    fn opened(frames: &[Frame], set: fn(WebSocketUpgrade) -> WebSocketUpgrade) -> (WebSocket, Wire, usize) {
+        let wire = Wire::memory(client(frames));
+        let out = wire.writer().unwrap();
+        let mut call = Call::over(handshake(&browser()), wire);
+        let upgrade = <WebSocketUpgrade as FromRequest<()>>::from_request(&mut call, &()).ok().unwrap();
+        let ws = set(upgrade).accept().ok().unwrap();
+        let head = out.written().len();
+        (ws, out, head)
+    }
+
+    fn last_close(out: &Wire, head: usize) -> Vec<u8> {
+        let mut reader = Buffered::new(Wire::memory(out.written()[head..].to_vec()));
+        let mut last = Vec::new();
+        while let Ok(frame) = read_frame(&mut reader, 1 << 20, false, true) {
+            last = if frame.opcode == OpCode::Close { frame.payload } else { Vec::new() };
+        }
+        last
+    }
+
+    #[test]
+    fn a_route_chooses_the_largest_message() {
+        let text = |length: usize| Frame::new(OpCode::Text, vec![b'a'; length]);
+        let (mut ws, out, head) = opened(&[text(10), text(11)], |upgrade| upgrade.max_message_size(10));
+        assert_eq!(ws.recv().unwrap().unwrap(), Message::Text("a".repeat(10)));
+        assert!(matches!(ws.recv().unwrap(), Err(Error::BodyTooLarge)));
+        assert_eq!(last_close(&out, head), close_code::SIZE.to_be_bytes());
+        // Without a choice it is 64 KiB.
+        let (mut ws, out, head) = opened(&[text(65_536), text(65_537)], |upgrade| upgrade);
+        assert_eq!(ws.recv().unwrap().unwrap(), Message::Text("a".repeat(65_536)));
+        assert!(matches!(ws.recv().unwrap(), Err(Error::BodyTooLarge)));
+        assert_eq!(last_close(&out, head), close_code::SIZE.to_be_bytes());
+    }
+
+    #[test]
+    fn a_route_chooses_how_many_frames_may_come() {
+        let pings: Vec<Frame> = (0..200).map(|_| Frame::new(OpCode::Ping, Vec::new())).collect();
+        let taken = |set: fn(WebSocketUpgrade) -> WebSocketUpgrade| {
+            let (mut ws, out, head) = opened(&pings, set);
+            let mut count = 0;
+            while let Some(Ok(_)) = ws.recv() {
+                count += 1;
+            }
+            (count, last_close(&out, head))
+        };
+        let policy = close_code::POLICY.to_be_bytes().to_vec();
+        assert_eq!(taken(|upgrade| upgrade.rate_limit(RateLimit { per_second: 1, burst: 3 })), (3, policy.clone()));
+        assert_eq!(taken(|upgrade| upgrade.rate_limit(RateLimit { per_second: 1, burst: 1000 })).0, 200);
+        // Without a choice it is 100 at once, and 50 more each second.
+        let (count, close) = taken(|upgrade| upgrade);
+        assert!((100..150).contains(&count), "{count}");
+        assert_eq!(close, policy);
+    }
+
+    #[test]
+    fn the_answer_to_a_handshake_says_upgrade() {
+        let (_ws, out, _) = opened(&[], |upgrade| upgrade);
+        assert!(String::from_utf8(out.written()).unwrap().contains("\r\nConnection: Upgrade\r\n"));
+        for left_out in ["Connection", "Upgrade"] {
+            let pairs: Vec<_> = browser().into_iter().filter(|(name, _)| *name != left_out).collect();
+            assert_eq!(extract(&handshake(&pairs)).err().unwrap().status(), StatusCode::UPGRADE_REQUIRED, "{left_out}");
+        }
+        let old = handshake(&browser());
+        let old = Request::new(Method::Get, old.uri().clone(), Version::Http10, old.headers().clone(), Vec::new());
+        assert_eq!(extract(&old).err().unwrap().status(), StatusCode::UPGRADE_REQUIRED);
+    }
+
+    #[test]
+    fn a_key_is_sixteen_bytes_in_base64() {
+        for bad in ["", "dGhlIHNhbXBsZSBub25jZQ", "dGhlIHNhbXBsZSBub25jZQ=a", "dGhlIHNhbXBsZSBub25jZ===", "dGhlIHNhbXBsZSBub25j!Q==", "dGhlIHNhbXBsZSBub25jZQAA=="] {
+            let mut pairs = browser();
+            pairs[3] = ("Sec-WebSocket-Key", bad);
+            assert_eq!(extract(&handshake(&pairs)).err().unwrap().status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_close_code_must_be_one_that_may_be_sent() {
+        for (code, fine) in [
+            (999, false), (1000, true), (1003, true), (1004, false), (1005, false), (1006, false), (1007, true), (1011, true),
+            (1012, false), (2999, false), (3000, true), (4999, true), (5000, false),
+        ] {
+            let (mut ws, _out) = socket(client(&[Frame::new(OpCode::Close, close_payload(code, ""))]), 1024);
+            assert_eq!(ws.recv().unwrap().is_ok(), fine, "{code}");
+        }
+    }
+
+    /// Dropping the socket, or shutting its sender, ends it on both sides.
+    #[test]
+    fn a_socket_over_the_network_closes_for_good() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        for shut in [|ws: WebSocket| drop(ws), |ws: WebSocket| { ws.sender().shutdown(); std::mem::forget(ws) }] {
+            let mut near = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            near.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+            let wire = Wire::new(listener.accept().unwrap().0);
+            let (writer, closer) = (wire.writer().unwrap(), wire.writer().unwrap());
+            let ws = WebSocket::new(Buffered::new(wire), writer, closer, 1024, false);
+            // Other threads may still hold a sender.
+            let sender = ws.sender();
+            shut(ws);
+            let mut rest = Vec::new();
+            assert!(near.read_to_end(&mut rest).is_ok(), "it stayed open");
+            drop(sender);
+        }
+    }
+
+    #[test]
+    fn when_the_other_side_ends_so_does_the_connection() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // With a close frame, and without one.
+        for last in [client(&[Frame::new(OpCode::Close, close_payload(1000, ""))]), Vec::new()] {
+            let mut near = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            near.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+            near.write_all(&last).unwrap();
+            if last.is_empty() {
+                near.shutdown(std::net::Shutdown::Write).unwrap();
+            }
+            let wire = Wire::new(listener.accept().unwrap().0);
+            let (writer, closer) = (wire.writer().unwrap(), wire.writer().unwrap());
+            let mut ws: WebSocket = WebSocket::new(Buffered::new(wire), writer, closer, 1024, false);
+            assert_eq!(ws.recv().is_some(), !last.is_empty());
+            let mut rest = Vec::new();
+            assert!(near.read_to_end(&mut rest).is_ok(), "it stayed open");
+            assert!(ws.recv().is_none());
+        }
     }
 }

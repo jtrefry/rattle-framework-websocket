@@ -367,6 +367,10 @@ mod tests {
         let mut out = Wire::memory("");
         assert!(write_frame(&mut out, &Frame::new(OpCode::Ping, vec![0u8; 126]), None).is_err());
         assert!(out.written().is_empty());
+        // One byte less is allowed, to write and to read.
+        let longest = Frame::new(OpCode::Ping, vec![0u8; 125]);
+        write_frame(&mut out, &longest, Some([1, 2, 3, 4])).unwrap();
+        assert_eq!(read_frame(&mut Buffered::new(Wire::memory(out.written())), 1024, true, false).unwrap(), longest);
     }
 
     #[test]
