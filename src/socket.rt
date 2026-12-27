@@ -765,6 +765,15 @@ mod tests {
         assert!(head.contains("permessage-deflate"));
     }
 
+    #[test]
+    fn an_offer_may_be_in_a_header_of_its_own() {
+        let mut headers = HeaderMap::new();
+        headers.append("Sec-WebSocket-Extensions", "x-webkit-deflate-frame").unwrap();
+        assert!(!offers_compression(&headers));
+        headers.append("Sec-WebSocket-Extensions", "permessage-deflate").unwrap();
+        assert!(offers_compression(&headers));
+    }
+
     /// `text` as a browser compresses it.
     fn packed(text: &[u8]) -> Vec<u8> {
         let mut packed = Deflater::new(Compression::fast()).message(text);
@@ -867,6 +876,23 @@ mod tests {
     }
 
     #[test]
+    fn a_message_may_come_in_many_parts() {
+        let part = |fin, opcode, payload: &[u8]| Frame { fin, compressed: false, opcode, payload: payload.to_vec() };
+        let frames = [
+            part(false, OpCode::Text, b"one "),
+            part(false, OpCode::Continuation, b"two "),
+            part(false, OpCode::Continuation, b"three "),
+            part(true, OpCode::Continuation, b"four"),
+        ];
+        // The limit is for all parts together, and exact.
+        let (mut ws, _out) = socket(client(&frames), 18);
+        assert_eq!(ws.recv().unwrap().unwrap(), Message::Text("one two three four".to_string()));
+        assert!(ws.recv().is_none());
+        let (mut ws, _out) = socket(client(&frames), 17);
+        assert!(matches!(ws.recv().unwrap(), Err(Error::BodyTooLarge)));
+    }
+
+    #[test]
     fn answers_a_close_and_then_ends() {
         let input = client(&[Frame::new(OpCode::Close, close_payload(1000, "bye"))]);
         let (mut ws, out) = socket(input, 1024);
@@ -958,8 +984,9 @@ mod tests {
     fn close_reasons_fit_a_control_frame() {
         let long = "é".repeat(100);
         let payload = close_payload(1000, &long);
-        assert!(payload.len() <= 125);
+        assert_eq!(payload.len(), 124);
         assert!(String::from_utf8(payload[2..].to_vec()).is_ok());
+        assert_eq!(close_payload(1000, &"a".repeat(200)).len(), 125);
     }
 
     /// A socket that a route opened after `set`, and what it writes back.
