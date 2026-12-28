@@ -182,7 +182,9 @@ impl<S, Takes: Schema, Sends: Schema> FromRequest<S> for WebSocketUpgrade<Takes,
 /// Check the opening handshake, and give its `Sec-WebSocket-Accept`.
 fn check_handshake(call: &Call) -> Result<String, Response> {
     if *call.request().method() != Method::Get {
-        return Err(error_response(StatusCode::METHOD_NOT_ALLOWED, "a WebSocket opens with GET"));
+        let mut refused = error_response(StatusCode::METHOD_NOT_ALLOWED, "a WebSocket opens with GET");
+        refused.set_header("Allow", "GET");
+        return Err(refused);
     }
     let headers = call.headers();
     let upgrading = call.request().version() == Version::Http11
@@ -840,6 +842,7 @@ mod tests {
         request = Request::new(Method::Post, request.uri().clone(), Version::Http11, request.headers().clone(), Vec::new());
         let response = extract(&request).err().unwrap().into_response();
         assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(response.headers().get("allow"), Some("GET"));
     }
 
     /// Masked client frames, as a browser sends them.
