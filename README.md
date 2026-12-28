@@ -134,7 +134,7 @@ local_path_override(
 )
 ```
 
-Shared registry and clone instructions are in [docs/start.md](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md). Add entries for `rattle-framework-base`, `rattle-framework-http`, `rattle-framework-json`, `rattle-framework-gzip` and `rattle-framework-axum` in the same way.
+See [docs/start.md](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md) for the shared registry and clone instructions. Add entries for `rattle-framework-base`, `rattle-framework-http`, `rattle-framework-json`, `rattle-framework-gzip` and `rattle-framework-axum` in the same way.
 
 ## See it in a real game
 
