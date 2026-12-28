@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="#the-design">The design</a> · <a href="#an-example">Example</a> · <a href="#what-is-included">What is included</a> · <a href="#add-it-to-your-app">Add it to your app</a> · <a href="https://github.com/jtrefry/rattle-framework">All libraries</a>
+  <a href="#the-design">The design</a> · <a href="#an-example">Example</a> · <a href="#what-is-included">What is included</a> · <a href="#how-do-i-add-it-to-my-app">How do I add it to my app?</a> · <a href="https://github.com/jtrefry/rattle-framework">All libraries</a>
 </p>
 
 ## The design
@@ -114,17 +114,23 @@ Compression is off unless you call `compress`. It works best when each message i
 - When the server shuts down, it does not wait for open WebSockets.
 - The message types are included in your app's list of routes, so [rattle-framework-typescript](https://github.com/jtrefry/rattle-framework-typescript) can generate a typed client for the browser.
 
-## Add it to your app
+## How do I add it to my app?
 
-If you created your app with [rattle-framework](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md), run this in the app's folder:
+You can add this library with the framework script, or you can add it by hand. If you created your app with [rattle-framework](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md), the script adds the library and the libraries it needs. If you set up your app by hand, you clone this library and point Bazel at that folder. The shared registry and clone instructions are in [docs/start.md](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md).
+
+### How do I add it with the script?
+
+If you created your app with rattle-framework, run this command in the app's folder:
 
 ```sh
 python3 libs/rattle-framework/scripts/app.py add websocket
 ```
 
-It also adds any other libraries that this one needs.
+The script also adds any other libraries that this one needs.
 
-If you set up your app by hand, add this to `MODULE.bazel`, and add `@rattle_framework_websocket//:websocket` to the `deps` in `BUILD.bazel`:
+### How do I add it by hand?
+
+If you set up your app by hand, add this library to `MODULE.bazel`. The module name is `rattle_framework_websocket`. Then add `@rattle_framework_websocket//:websocket` to the `deps` in `BUILD.bazel`.
 
 ```
 bazel_dep(name = "rattle_framework_websocket")
@@ -134,7 +140,9 @@ local_path_override(
 )
 ```
 
-See [docs/start.md](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md) for the shared registry and clone instructions. Add entries for `rattle-framework-base`, `rattle-framework-http`, `rattle-framework-json`, `rattle-framework-gzip` and `rattle-framework-axum` in the same way.
+The path `../rattle-framework-websocket` is the clone of this library next to your app. This library also needs `rattle-framework-base`, `rattle-framework-http`, `rattle-framework-json`, `rattle-framework-gzip` and `rattle-framework-axum`. Add those libraries in the same way.
+
+For the shared registry and clone instructions, see [docs/start.md](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md).
 
 ## See it in a real game
 
