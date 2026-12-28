@@ -34,7 +34,9 @@ pub enum OpCode {
 
 impl OpCode {
     /// Parse the low four bits of the first frame byte.
-    pub fn from_u8(bits: u8) -> Result<OpCode, Error> {
+    pub fn from_u8(bits: u8) -> Result<OpCode, Error>
+        ensures { elim result [ Ok opcode ↦ specs.code opcode ≡ bits | Err _ ↦ (opcode : _) → specs.code opcode ≡ bits → ⊥ ] }
+    {
         match bits {
             0x0 => Ok(OpCode::Continuation),
             0x1 => Ok(OpCode::Text),
@@ -47,7 +49,9 @@ impl OpCode {
     }
 
     /// Wire bits.
-    pub fn as_u8(self) -> u8 {
+    pub fn as_u8(self) -> u8
+        ensures { result ≡ specs.code self }
+    {
         match self {
             OpCode::Continuation => 0x0,
             OpCode::Text => 0x1,
@@ -59,7 +63,9 @@ impl OpCode {
     }
 
     /// Whether this is close, ping, or pong.
-    pub fn is_control(self) -> bool {
+    pub fn is_control(self) -> bool
+        ensures { result ≡ true ↔ 8 ≤ specs.code self }
+    {
         matches!(self, OpCode::Close | OpCode::Ping | OpCode::Pong)
     }
 }

@@ -1,0 +1,14 @@
+-- SPDX-License-Identifier: MIT
+
+from Prim.Native.Nat use ℕ
+from Rattle.websocket.types use frame-OpCode as OpCode
+
+-- The four bits of each kind of frame, as RFC 6455 has them in section 11.8.
+-- The kinds from 8 on are the control frames.
+abbrev pub code : OpCode → ℕ
+code OpCode.Continuation = 0
+code OpCode.Text = 1
+code OpCode.Binary = 2
+code OpCode.Close = 8
+code OpCode.Ping = 9
+code OpCode.Pong = 10
