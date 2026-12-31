@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MIT
+
+[package]
+name = "rattle_framework_websocket"
+crate_name = "websocket"
+version = "0.4.0"
+edition = "2026"
+kind = "lib"
+description = "Websocket support for Rattle with routes, handlers, and compiler checks."
+license = "MIT"
+repository = "https://github.com/jtrefry/rattle-framework-websocket"
+const_eval = true
+unproved_tests = ["frame-tests", "socket-tests"]
+
+[toolchain]
+rattle = "0.1.0"
+require_proved = true
+
+[dependencies]
+rattle_framework_axum_core = "0.4.0"
+rattle_framework_base = "0.4.0"
+rattle_framework_gzip = "0.4.0"
+rattle_framework_http = "0.4.0"
+rattle_framework_json = "0.4.0"
