@@ -49,6 +49,7 @@ impl OpCode {
     }
 
     /// Wire bits.
+    #[total]
     pub fn as_u8(self) -> u8
         ensures { result ≡ specs.code self }
     {
@@ -63,6 +64,7 @@ impl OpCode {
     }
 
     /// Whether this is close, ping, or pong.
+    #[total]
     pub fn is_control(self) -> bool
         ensures { result ≡ true ↔ 8 ≤ specs.code self }
     {
@@ -86,7 +88,9 @@ pub struct Frame {
 
 impl Frame {
     /// A whole message or control frame in one frame.
-    pub fn new(opcode: OpCode, payload: impl Into<Vec<u8>>) -> Frame {
+    pub fn new(opcode: OpCode, payload: impl Into<Vec<u8>>) -> Frame
+        ensures { (result.fin ≡ true) × (result.opcode ≡ opcode) × (result.compressed ≡ false) }
+    {
         Frame {
             fin: true,
             opcode,

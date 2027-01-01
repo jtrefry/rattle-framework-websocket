@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT
+
+//! How long the main functions take. `maraca bench` builds and runs this
+//! program, and reads the lines that it prints:
+//! `BENCH <function> <nanoseconds for one call> <MB per second>`.
+
+#![dialect(Rust)]
+
+use std::hint::black_box;
+use std::time::Instant;
+
+use axum_core::http::{Buffered, Wire};
+use websocket::frame::{is_websocket_key, read_frame, websocket_accept, write_frame, Frame, OpCode};
+
+const ROUNDS: u32 = 7;
+
+/// The fastest of some rounds, since everything else on the computer can only
+/// make a round slower.
+fn measure(name: &str, calls: u32, bytes: usize, work: impl Fn()) {
+    let mut best = f64::MAX;
+    for _ in 0..ROUNDS {
+        let start = Instant::now();
+        for _ in 0..calls {
+            work();
+        }
+        let each = start.elapsed().as_nanos() as f64 / calls as f64;
+        if each < best {
+            best = each;
+        }
+    }
+    println!("BENCH {name} {best:.1} {:.1}", bytes as f64 * 1000.0 / best);
+}
+
+fn main() {
+    let key = "dGhlIHNhbXBsZSBub25jZQ==";
+    measure("is_websocket_key", 50_000, key.len(), || {
+        black_box(is_websocket_key(black_box(key)));
+    });
+    measure("websocket_accept", 5_000, key.len(), || {
+        black_box(websocket_accept(black_box(key)));
+    });
+    for (size, write, read) in [(125, "write_frame_125", "read_frame_125"), (16_384, "write_frame_16k", "read_frame_16k")] {
+        let frame = Frame::new(OpCode::Binary, vec![b'x'; size]);
+        measure(write, 1_000, size, || {
+            black_box(write_frame(&mut Wire::memory(Vec::new()), black_box(&frame), None).is_ok());
+        });
+        // As a browser sends it, with a mask.
+        let mut out = Wire::memory(Vec::new());
+        if write_frame(&mut out, &frame, Some([1, 2, 3, 4])).is_err() {
+            return;
+        }
+        let bytes = out.written().to_vec();
+        measure(read, 1_000, size, || {
+            black_box(read_frame(&mut Buffered::new(Wire::memory(bytes.clone())), 70_000, true, false).is_ok());
+        });
+    }
+}

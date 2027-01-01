@@ -111,7 +111,10 @@ pub struct RateLimit {
 
 impl RateLimit {
     /// 50 frames a second, with bursts of 100.
-    pub fn new() -> RateLimit {
+    #[total]
+    pub fn new() -> RateLimit
+        ensures { (result.per_second ≡ 50) × (result.burst ≡ 100) }
+    {
         RateLimit {
             per_second: DEFAULT_FRAMES_PER_SECOND,
             burst: DEFAULT_FRAME_BURST,
@@ -219,7 +222,13 @@ fn check_handshake(call: &Call) -> Result<String, Response> {
 impl<Takes, Sends> WebSocketUpgrade<Takes, Sends> {
     /// Cap one whole message at `bytes`. A larger message closes the socket
     /// with [`close_code::SIZE`]. The default is 64 KiB.
-    pub fn max_message_size(mut self, bytes: usize) -> WebSocketUpgrade<Takes, Sends> {
+    #[total]
+    pub fn max_message_size(mut self, bytes: usize) -> WebSocketUpgrade<Takes, Sends>
+        ensures {
+            (result.max_message_bytes ≡ bytes) × (result.limit ≡ self.limit) × (result.compress ≡ self.compress)
+            × (result.line ≡ self.line) × (result.accept ≡ self.accept) × (result.can_compress ≡ self.can_compress)
+        }
+    {
         self.max_message_bytes = bytes;
         self
     }
@@ -228,7 +237,13 @@ impl<Takes, Sends> WebSocketUpgrade<Takes, Sends> {
     /// `limit.burst` at once. Pings and control frames count. A peer over
     /// the limit is closed with [`close_code::POLICY`]. The default is 50 a
     /// second with bursts of 100.
-    pub fn rate_limit(mut self, limit: RateLimit) -> WebSocketUpgrade<Takes, Sends> {
+    #[total]
+    pub fn rate_limit(mut self, limit: RateLimit) -> WebSocketUpgrade<Takes, Sends>
+        ensures {
+            (result.limit ≡ limit) × (result.max_message_bytes ≡ self.max_message_bytes) × (result.compress ≡ self.compress)
+            × (result.line ≡ self.line) × (result.accept ≡ self.accept) × (result.can_compress ≡ self.can_compress)
+        }
+    {
         self.limit = limit;
         self
     }
@@ -242,7 +257,13 @@ impl<Takes, Sends> WebSocketUpgrade<Takes, Sends> {
     /// It is off by default because it can leak. Leave it off when one socket
     /// carries a secret, such as a token, along with text that a stranger
     /// chose: the stranger could learn the secret from the sizes.
-    pub fn compress(mut self) -> WebSocketUpgrade<Takes, Sends> {
+    #[total]
+    pub fn compress(mut self) -> WebSocketUpgrade<Takes, Sends>
+        ensures {
+            (result.compress ≡ true) × (result.max_message_bytes ≡ self.max_message_bytes) × (result.limit ≡ self.limit)
+            × (result.line ≡ self.line) × (result.accept ≡ self.accept) × (result.can_compress ≡ self.can_compress)
+        }
+    {
         self.compress = true;
         self
     }
