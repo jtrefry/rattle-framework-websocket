@@ -45,3 +45,20 @@ rattle_binary(
         "@rattle_framework_json//:json",
     ],
 )
+
+# How long the main functions take: bazel run -c opt //:bench
+# `maraca bench` cannot build it, since our `axum` repo has the core in a folder.
+rattle_binary(
+    name = "bench",
+    const_eval = True,
+    # What an app has: the files in proofs/ and specs/ are about this library.
+    proofs = ["//examples/common:proofs/Lib.antt"],
+    root = "benches/bench.rt",
+    specs = [],
+    srcs = ["benches/bench.rt"],
+    deps = [
+        ":websocket",
+        "@rattle//library/std",
+        "@rattle_framework_axum//core:axum_core",
+    ],
+)
